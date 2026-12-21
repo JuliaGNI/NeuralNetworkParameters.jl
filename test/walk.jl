@@ -2,6 +2,7 @@ using NeuralNetworkParameters
 using Test
 
 include("helpers/wrapper_types.jl")
+include("helpers/allocations.jl")
 
 ps = sample_parameters()
 
@@ -280,27 +281,24 @@ function _nested_foldstorage(X, Y, init)
     end
 end
 
-function _nested_allocs(walk::F, args::Vararg{Any, N}) where {F, N}
-    (walk(args...); @allocated walk(args...))
-end
-
 @testset "a walk in the function of another walk allocates nothing ($T)" for T in (Float32, Float64)
     dense() = NetworkParameters((
         L1 = (W = _entries(T, 3, 2), b = _entries(T, 3)), L2 = (W = _entries(T, 1, 3),)))
     X, Y = dense(), dense()
-    @test _nested_allocs(_nested_foreach!, X, Y) == 0
-    @test _nested_allocs(_nested_mapstorage!, X, Y) == 0
-    @test _nested_allocs(_nested_fold, X, Y, zero(T)) == 0
-    @test _nested_allocs(_nested_foldstorage, X, Y, zero(T)) == 0
-    @test _nested_allocs(_nested_foreach_captured!, X, Y, one(T)) == 0
-    @test _nested_allocs(_nested_mapstorage_captured!, X, Y, one(T)) == 0
+    @test min_allocated(collect, X.L1.W) > 0
+    @test min_allocated(_nested_foreach!, X, Y) == 0
+    @test min_allocated(_nested_mapstorage!, X, Y) == 0
+    @test min_allocated(_nested_fold, X, Y, zero(T)) == 0
+    @test min_allocated(_nested_foldstorage, X, Y, zero(T)) == 0
+    @test min_allocated(_nested_foreach_captured!, X, Y, one(T)) == 0
+    @test min_allocated(_nested_mapstorage_captured!, X, Y, one(T)) == 0
 
     structured() = NetworkParameters((
         L1 = (W = TwoBlock(Sym(_entries(T, 3), 2), _entries(T, 1, 2), 3),),
         L2 = (b = _entries(T, 2),)))
     S, R = structured(), structured()
-    @test _nested_allocs(_nested_mapstorage!, S, R) == 0
-    @test _nested_allocs(_nested_foldstorage, S, R, zero(T)) == 0
+    @test min_allocated(_nested_mapstorage!, S, R) == 0
+    @test min_allocated(_nested_foldstorage, S, R, zero(T)) == 0
 
     # and the walks still do the work: one more step adds `Y` to `X`, and the fold is the inner product
     W = copy(X.L1.W)
@@ -347,8 +345,8 @@ end
     dense() = NetworkParameters((
         L1 = (W = _entries(T, 3, 2), b = _entries(T, 3)), L2 = (W = _entries(T, 1, 3),)))
     X, Y = dense(), dense()
-    @test _nested_allocs(_nested_foreach_wider!, X, Y, one(T)) == 0
-    @test _nested_allocs(_nested_fold_wider, X, Y, zero(T)) == 0
+    @test min_allocated(_nested_foreach_wider!, X, Y, one(T)) == 0
+    @test min_allocated(_nested_fold_wider, X, Y, zero(T)) == 0
 
     # and the walks still do the work: one more step adds `Y .^ 3` to `X`, and the fold is the sum
     # of `X .* Y .^ 3`

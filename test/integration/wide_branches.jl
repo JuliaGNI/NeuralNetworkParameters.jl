@@ -20,6 +20,8 @@ using NeuralNetworkParameters: isparametertree
 using ChainRulesCore
 using Test
 
+include("../helpers/allocations.jl")
+
 # 369 for the reason above, and 48 as well: `Base` unrolls a tuple up to 32 fields and drops to a loop
 # past it, so a case either side of that edge is worth having when a walk is rewritten.
 const WIDTHS = (48, 369)
@@ -39,18 +41,10 @@ function nested_set(k)
         Tuple((W = fill(Float32(i), 2, 2), b = fill(Float32(i), 2)) for i in 1:k))
 end
 
-# Allocations are measured from inside a function throughout, for the reason `flatten.jl` gives:
-# that is the claim that matters, an optimizer's inner loop rather than the top level of a testset.
-_flatten_allocs(buf, ps, layout) = @allocated flatten!(buf, ps, layout)
-_unflatten_allocs(dest, layout, v) = @allocated unflatten!(dest, layout, v)
-
-# The `foreach` family has to be measured through a **zero-argument** closure, and that is not a
-# stylistic choice. `@allocated f(a, b)` lowers to `Base.allocated(f, a, b)`, and `foreachparameters`,
-# `mapparameters!` and `mapstorage!` are `Vararg` methods — so the splat inside `Base.allocated`
-# allocates on its own account, which both invents bytes these walks do not spend and hides the ones
-# they do. `flatten!` is not a `Vararg` method, which is why the two helpers above can be written the
-# obvious way. `@allocated thunk()` takes no arguments to splat.
-_thunk_allocs(thunk) = (thunk(); thunk(); @allocated thunk())
+# Allocations are measured through `min_allocated` (minimum of 5 warm readings). The `Vararg` walks
+# (`foreachparameters`, `mapparameters!`, `mapstorage!`, `foldparameters`, `foldstorage`) are passed
+# as zero-argument closures over locals so no `Function` argument or `Vararg` tuple is splatted
+# through the measurement barrier.
 
 # `@noinline` and `::F where {F}`, and both matter: inlining would hide the question, and the
 # annotation is the answer to it. `_folded_through_boxed` is the same function without it, so the pair
@@ -75,10 +69,8 @@ end
     buf = similar(v)
     dest = unflatten(layout, zero(v))
 
-    _flatten_allocs(buf, ps, layout)          # warm up the call and the measurement
-    _unflatten_allocs(dest, layout, v)
-    @test _flatten_allocs(buf, ps, layout) == 0
-    @test _unflatten_allocs(dest, layout, v) == 0
+    @test min_allocated(flatten!, buf, ps, layout) == 0
+    @test min_allocated(unflatten!, dest, layout, v) == 0
 end
 
 @testset "the walks reach a branch of $k children" for k in WIDTHS
@@ -131,37 +123,37 @@ end
     bump2(_, _) = (counted[] += 1; nothing)
     bump3(_, _, _) = (counted[] += 1; nothing)
 
-    @test _thunk_allocs(() -> foreachparameters(bump1, dest)) == 0
-    @test _thunk_allocs(() -> foreachparameters(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> mapparameters!(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> mapparameters!(bump3, dest, ps, ps)) == 0
-    @test _thunk_allocs(() -> mapstorage!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> foreachparameters(bump1, dest)) == 0
+    @test min_allocated(() -> foreachparameters(bump2, dest, ps)) == 0
+    @test min_allocated(() -> mapparameters!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> mapparameters!(bump3, dest, ps, ps)) == 0
+    @test min_allocated(() -> mapstorage!(bump2, dest, ps)) == 0
     # the `nothing` skip too: it used to fill the branch with a fresh tuple of `nothing`s per call
-    @test _thunk_allocs(() -> foreachparameters(bump2, dest, nothing)) == 0
+    @test min_allocated(() -> foreachparameters(bump2, dest, nothing)) == 0
 
     # the folds at every arity
     fold1(acc, x) = acc + sum(x)
     fold2(acc, x, y) = acc + sum(x) * sum(y)
     fold3(acc, x, y, z) = acc + sum(x) * sum(y) * sum(z)
-    @test _thunk_allocs(() -> foldparameters(fold1, 0.0f0, ps)) == 0
-    @test _thunk_allocs(() -> foldparameters(fold2, 0.0f0, ps, ps)) == 0
-    @test _thunk_allocs(() -> foldparameters(fold3, 0.0f0, ps, ps, ps)) == 0
-    @test _thunk_allocs(() -> foldstorage(fold2, 0.0f0, ps, ps)) == 0
+    @test min_allocated(() -> foldparameters(fold1, 0.0f0, ps)) == 0
+    @test min_allocated(() -> foldparameters(fold2, 0.0f0, ps, ps)) == 0
+    @test min_allocated(() -> foldparameters(fold3, 0.0f0, ps, ps, ps)) == 0
+    @test min_allocated(() -> foldstorage(fold2, 0.0f0, ps, ps)) == 0
 
     # and the claim the `foldparameters` docstring makes to a consumer: a fold reached through a
     # function that hands `op` on is allocation-free *because* that function annotates it
     # `::F where {F}`. The boxing is the caller's, not the walk's, which is why this package's own
     # signatures do not carry it
-    @test _thunk_allocs(() -> _folded_through(fold1, ps)) == 0
-    @test _thunk_allocs(() -> _folded_through(fold2, ps, ps)) == 0
+    @test min_allocated(() -> _folded_through(fold1, ps)) == 0
+    @test min_allocated(() -> _folded_through(fold2, ps, ps)) == 0
 
     # the other half of that claim, which is the half the docstring asks a consumer to act on: the
     # identical caller *without* the annotation allocates, 3 088 bytes here and 6 160 at arity two on
     # Julia 1.11, 1.12 and 1.13 alike. Asserted because a comment saying so goes stale behind a green
     # suite — a failure here means Julia's specialisation heuristic has moved and the docstring's
     # instruction can be relaxed, not that the walk has broken
-    @test _thunk_allocs(() -> _folded_through_boxed(fold1, ps)) > 0
-    @test _thunk_allocs(() -> _folded_through_boxed(fold2, ps, ps)) > 0
+    @test min_allocated(() -> _folded_through_boxed(fold1, ps)) > 0
+    @test min_allocated(() -> _folded_through_boxed(fold2, ps, ps)) > 0
 
     # and the walk really ran, rather than being elided as the dead code a side-effect-free `f` is
     @test counted[] > 0
@@ -183,20 +175,18 @@ end
 
     buf = similar(v)
     dest = unflatten(layout, zero(v))
-    _flatten_allocs(buf, ps, layout)          # warm up the call and the measurement
-    _unflatten_allocs(dest, layout, v)
-    @test _flatten_allocs(buf, ps, layout) == 0
-    @test _unflatten_allocs(dest, layout, v) == 0
+    @test min_allocated(flatten!, buf, ps, layout) == 0
+    @test min_allocated(unflatten!, dest, layout, v) == 0
 
     # the two-set walks on the shape that has a branch to take apart at every child, which is where a
     # temporary per branch per argument costs the most
     counted = Ref(0)
     bump2(_, _) = (counted[] += 1; nothing)
     fold2(acc, x, y) = acc + sum(x) * sum(y)
-    @test _thunk_allocs(() -> mapparameters!(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> mapstorage!(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> foreachparameters(bump2, dest, nothing)) == 0
-    @test _thunk_allocs(() -> foldparameters(fold2, 0.0f0, ps, ps)) == 0
+    @test min_allocated(() -> mapparameters!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> mapstorage!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> foreachparameters(bump2, dest, nothing)) == 0
+    @test min_allocated(() -> foldparameters(fold2, 0.0f0, ps, ps)) == 0
     @test counted[] > 0
 end
 
@@ -224,17 +214,15 @@ wrapped_set(k) = NetworkParameters(wide_set(k))
 
     buf = similar(v)
     dest = unflatten(layout, zero(v))
-    _flatten_allocs(buf, ps, layout)          # warm up the call and the measurement
-    _unflatten_allocs(dest, layout, v)
-    @test _flatten_allocs(buf, ps, layout) == 0
-    @test _unflatten_allocs(dest, layout, v) == 0
+    @test min_allocated(flatten!, buf, ps, layout) == 0
+    @test min_allocated(unflatten!, dest, layout, v) == 0
 
     # the two-set walks too: the wrapper is one more level for them to index in place
     counted = Ref(0)
     bump2(_, _) = (counted[] += 1; nothing)
-    @test _thunk_allocs(() -> mapparameters!(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> mapstorage!(bump2, dest, ps)) == 0
-    @test _thunk_allocs(() -> foldparameters((acc, x, y) -> acc + sum(x) * sum(y),
+    @test min_allocated(() -> mapparameters!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> mapstorage!(bump2, dest, ps)) == 0
+    @test min_allocated(() -> foldparameters((acc, x, y) -> acc + sum(x) * sum(y),
         0.0f0, ps, ps)) == 0
     @test counted[] > 0
 end
@@ -254,21 +242,13 @@ end
 # The wrapped shape reads zero whatever the read of a branch does, because
 # `parameter_eltype(::NetworkParameters{T})` is `T` off the type. Its *constructor* is where the bare
 # figure is paid, which is what the `NetworkParameters` line below asserts.
-_eltype_allocs(ps) = @allocated parameter_eltype(ps)
-_construct_allocs(nt) = @allocated NetworkParameters(nt)
-_flatten_allocs_out(ps) = @allocated flatten(ps)
-_flatten_typed_allocs(ps) = @allocated flatten(Float32, ps)
-_rrule_allocs(ps) = @allocated ChainRulesCore.rrule(flatten, ps)
-_rrule_typed_allocs(ps) = @allocated ChainRulesCore.rrule(flatten, Float32, ps)
-
 @testset "the element type of a branch of $k children costs nothing" for k in WIDTHS
     ps = wide_set(k)
     tup = values(ps)
     wrapped = NetworkParameters(ps)
 
     for x in (ps, tup, wrapped)
-        _eltype_allocs(x)                     # warm up the call and the measurement
-        @test _eltype_allocs(x) == 0
+        @test min_allocated(parameter_eltype, x) == 0
     end
 
     # and the answer is still a constant the compiler has: inference was never what allocated, so a
@@ -279,8 +259,7 @@ _rrule_typed_allocs(ps) = @allocated ChainRulesCore.rrule(flatten, Float32, ps)
     @test parameter_eltype(wrapped) === Float32
 
     # the constructor, which is the path a consumer holding a wrapped set actually pays
-    _construct_allocs(ps)
-    @test _construct_allocs(ps) == 0
+    @test min_allocated(NetworkParameters, ps) == 0
 
     # and the claim the `flatten` docstring makes: `flatten(ps)` is `flatten(parameter_eltype(ps), ps)`,
     # so naming the element type at the call must not be the cheaper spelling. The reverse pass makes
@@ -296,12 +275,9 @@ _rrule_typed_allocs(ps) = @allocated ChainRulesCore.rrule(flatten, Float32, ps)
     # costs about 16 bytes a child, so the gap it opens is twice this bound at both widths, while the
     # jitter is two orders of magnitude below it. The element type itself is asserted at exactly zero
     # above, which is the guarantee; these two are its consequence for a caller.
-    _flatten_allocs_out(ps)
-    _flatten_typed_allocs(ps)
-    _rrule_allocs(ps)
-    _rrule_typed_allocs(ps)
-    @test _flatten_allocs_out(ps) - _flatten_typed_allocs(ps) < 8k
-    @test _rrule_allocs(ps) - _rrule_typed_allocs(ps) < 8k
+    @test min_allocated(flatten, ps) - min_allocated(() -> flatten(Float32, ps)) < 8k
+    @test min_allocated(() -> ChainRulesCore.rrule(flatten, ps)) -
+          min_allocated(() -> ChainRulesCore.rrule(flatten, Float32, ps)) < 8k
 end
 
 # 48 and not 369, for the reason the round-trip testset above gives. What the nesting adds is asserted
@@ -309,12 +285,10 @@ end
 # allocated where a 16 × 24 set of more leaves did not.
 @testset "a wide branch of branches costs nothing either at $k children" for k in (48,)
     ps = nested_set(k)
-    _eltype_allocs(ps)
-    @test _eltype_allocs(ps) == 0
+    @test min_allocated(parameter_eltype, ps) == 0
     @test parameter_eltype(ps) === Float32
 
-    _construct_allocs(ps)
-    @test _construct_allocs(ps) == 0
+    @test min_allocated(NetworkParameters, ps) == 0
 end
 
 @testset "a wide branch is a parameter tree, and wraps into a set" begin

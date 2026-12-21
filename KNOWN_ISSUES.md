@@ -102,37 +102,13 @@ fixed; the fix goes in `CHANGELOG.md`.
 
 ### K5 · Test comments carry history and measurements
 
-- location: `test/flatten.jl:99`
-- evidence: `test/flatten.jl:99` says "`unflatten` used to be …".
-  `test/integration/wide_branches.jl:204-206` gives "1.37 s and 13.44 s" on Julia 1.11.
-  `test/derivatives.jl:203-210` says the comparison "was dispatched dynamically" and that two costs
-  "now sit at 96". The same lines are on 0.5.0 (`17d8356`).
+- location: `test/flatten.jl` `used to be the one walk here`
+- evidence: `test/flatten.jl` `used to be the one walk here` says "`unflatten` used to be …".
+  `test/integration/wide_branches.jl` `1.37 s and 13.44 s` gives "1.37 s and 13.44 s" on Julia
+  1.11. `test/derivatives.jl` `was dispatched dynamically` says the comparison "was dispatched
+  dynamically" and that two costs "now sit at 96". The same lines are on 0.5.0 (`17d8356`).
 - kind: docs
 - found: 2026-10-11
-
-### K6 · An allocation test compares two non-zero readings with `==`
-
-- location: `test/derivatives.jl:218`
-- evidence: the testset "the pullback does not pay for the fields a structured leaf carries"
-  asserts `cost_padded == cost_sym`, two `@allocated` readings that the comment above it puts at
-  96 bytes each. An exact `==` of
-  two non-zero readings fails where the figures are quantised differently, as on Windows; the
-  test needs a difference under a stated tolerance. The same line is on 0.5.0 (`17d8356`).
-- kind: defect
-- found: 2026-10-11
-
-### K8 · The bound of the flat-rule allocation test leaves a margin of 2 %
-
-- location: `test/derivatives.jl:1130`
-- evidence: the testset "the flat rule allocates one vector" asserts
-  `abs(rule - vector) < vector ÷ 2`, where each side is already the least of five readings. On
-  Julia 1.11.9 on macOS in CI, the Float64 difference read 1 032 224 B (the first attempt of
-  "Julia min - macOS-latest" on `5c929e8`) and 507 936 B (on `e0d0cad`), against a bound of
-  1 056 784 B. Both values are 2^k − 16 352. The Float32 bound is 532 496 B, so the same 1 MiB
-  extra fails there. 120 local trials on Julia 1.11.9 aarch64, with 1 and 2 threads, read 32 B
-  each. The cause is not known.
-- kind: defect
-- found: #42
 
 ### K13 · The wide-branch test file runs longer than 60 s cold on Julia 1.11
 

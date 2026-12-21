@@ -2,6 +2,7 @@ using NeuralNetworkParameters
 using Test
 
 include("helpers/wrapper_types.jl")
+include("helpers/allocations.jl")
 
 @testset "round trip" begin
     for ps in (NetworkParameters((L1 = (W = [1.0 2.0], b = [3.0]), L2 = (W = [4.0;;],))),
@@ -82,18 +83,14 @@ end
 
 # Measured from inside a function, which is the claim that matters: `flatten!` allocates nothing when
 # called from compiled code, such as an optimizer inner loop.
-_flatten_allocs(buf, ps, layout) = @allocated flatten!(buf, ps, layout)
-_unflatten_allocs(dest, layout, v) = @allocated unflatten!(dest, layout, v)
-
 @testset "the in-place forms do not allocate" begin
     ps = sample_parameters()
     v, layout = flatten(ps)
     buf = similar(v)
     dest = unflatten(layout, zero(v))
-    _flatten_allocs(buf, ps, layout)          # warm up the call and the measurement
-    _unflatten_allocs(dest, layout, v)
-    @test _flatten_allocs(buf, ps, layout) == 0
-    @test _unflatten_allocs(dest, layout, v) == 0
+    @test min_allocated(collect, v) > 0
+    @test min_allocated(flatten!, buf, ps, layout) == 0
+    @test min_allocated(unflatten!, dest, layout, v) == 0
 end
 
 # `unflatten` used to be the one walk here written as `map` over a closure rather than written out the
@@ -197,10 +194,7 @@ end
     @test isconcretetype(only(Base.return_types(unflatten, Tuple{
         typeof(lw), Vector{Float64}})))
 
-    _allocs(l, v) = @allocated unflatten(l, v)
-    _allocs(lw, w)
-    _allocs(lb, w)          # warm up both
-    @test _allocs(lw, w) == _allocs(lb, w)
+    @test min_allocated(unflatten, lw, w) == min_allocated(unflatten, lb, w)
 end
 
 @testset "the empty set flattens to an empty vector" begin
