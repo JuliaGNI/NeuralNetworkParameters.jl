@@ -6,6 +6,7 @@ using ChainRulesCore
 using Test
 
 include("helpers/wrapper_types.jl")
+include("helpers/allocations.jl")
 
 ps = NetworkParameters((L1 = (W = [0.1 0.2; 0.3 0.4], b = [0.5, 0.6]),
     L2 = (W = [0.7 0.8], b = [0.9])))
@@ -162,8 +163,6 @@ end
 # `NamedTuple` with a runtime `Symbol` would get the union of the branch's child types back, and
 # dispatch dynamically once per child: its cost would grow with the number of layers, and none of the
 # value tests above could see it.
-_pullback_allocs(pb, Δ) = @allocated pb(Δ)
-
 @testset "the pullback does not pay for the depth of the tree" begin
     # the same four leaves, once flat and once one to a layer. The walks are at keys known at
     # compile time, so the layering cannot show up in the bill. Before it was written this way the two
@@ -176,8 +175,7 @@ _pullback_allocs(pb, Δ) = @allocated pb(Δ)
         w, l = flatten(p)
         _, pb = ChainRulesCore.rrule(unflatten, l, w)
         Δ = unflatten(l, w)
-        _pullback_allocs(pb, Δ)                       # warm up the call and the measurement
-        _pullback_allocs(pb, Δ)
+        min_allocated(pb, Δ)
     end
     flat = NetworkParameters((a = L, b = L, c = L, d = L))
     layered = NetworkParameters((
@@ -193,8 +191,7 @@ function _structured_leaf_pullback(leaf, Δleaf)
     _, spb = ChainRulesCore.rrule(unflatten, sl, sv)
     Δs = ChainRulesCore.Tangent{Any}(params = ChainRulesCore.Tangent{Any}(
         L1 = ChainRulesCore.Tangent{Any}(W = Δleaf, b = [1.0, 1.0])))
-    _pullback_allocs(spb, Δs)                          # warm up the call and the measurement
-    _pullback_allocs(spb, Δs), spb(Δs)[3]
+    min_allocated(spb, Δs), spb(Δs)[3]
 end
 
 @testset "the pullback does not pay for the fields a structured leaf carries" begin
@@ -215,7 +212,9 @@ end
             a = ChainRulesCore.NoTangent(), b = ChainRulesCore.NoTangent(),
             c = ChainRulesCore.NoTangent(), d = ChainRulesCore.NoTangent(),
             e = ChainRulesCore.NoTangent(), S = ones(3)))
-    @test cost_padded == cost_sym
+    # Tolerance 64 B covers 16 B Windows quantisation while staying well below the ~352 B cost of
+    # dynamic field dispatch.
+    @test n_independent(cost_padded, cost_sym; tolerance = 64)
     # and both still read the right numbers into the right places
     @test read_sym == ones(5)
     @test read_padded == ones(5)
@@ -1109,25 +1108,91 @@ NNP.freeparameters(h::Hidden) = h.o
     @test storage_gradient(h, 3.0) === 3.0
 end
 
-# A function barrier with concrete argument types, which calls `f` once before it measures.
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 @testset "the flat rule allocates one vector ($T)" for T in (Float32, Float64)
-    # the flat gradient is the one vector the rule has to allocate: the gradient set of dense leaves
-    # holds the cotangent's own arrays. The flat vector holds at least 1 MiB, and a second one would put
-    # the two readings a whole vector apart, so the bound is half a vector. On Julia 1.12 on macOS
-    # aarch64, with 4 threads and `--check-bounds=yes`, 300 single readings of each side were identical:
-    # 1 065 024 B at `Float32` and 2 113 600 B at `Float64`. The bound is therefore margin against a
-    # reading that takes in a collection, which the least of five on each side also absorbs; a
-    # reading on `x86_64` is not measured.
-    ps = NetworkParameters((L1 = (W = T.(reshape(1:(512 * 512), 512, 512)), b = T.(1:512)),))
+    # The flat gradient is the one vector the rule allocates: the gradient set of dense leaves holds
+    # the cotangent's own arrays. A 256 × 256 weight matrix yields a flat vector of 263 168 B
+    # (`Float32`) or 526 336 B (`Float64`), staying below macOS `libmalloc`'s 2 MiB large-block
+    # cache threshold (above which freed blocks up to 2× larger are reused and inflate `@allocated`)
+    # while keeping `tolerance = vector ÷ 2` (≥ 128 KiB) orders of magnitude above normal jitter
+    # and below any second flat-vector allocation (`>= vector`).
+    ps = NetworkParameters((
+        L1 = (W = T.(reshape(1:(256 * 256), 256, 256)), b = T.(1:256)),))
     v, l = flatten(ps)
-    @test sizeof(v) ≥ 2^20
+    @test 2^18 ≤ sizeof(v) < 2^21
     _, pb = ChainRulesCore.rrule(unflatten, l, v)
     Δ = (params = params(unflatten(l, v)),)
     @test pb(Δ)[3] == v
-    rule = minimum(_ -> allocations(pb, Δ), 1:5)
-    vector = minimum(_ -> allocations(similar, v), 1:5)
+    rule = min_allocated(pb, Δ)
+    vector = min_allocated(similar, v)
     @test vector > 0
-    @test abs(rule - vector) < vector ÷ 2
+    @test n_independent(rule, vector; tolerance = vector ÷ 2)
+end
+
+@testset "allocation helpers" begin
+    # `min_allocated` warms once, takes the minimum of `n` readings, forwards keywords, and refuses
+    # `n < 1`.
+    calls = Ref(0)
+    sink = Ref(0)
+    function spiky(
+            c::Base.RefValue{Int}, s::Base.RefValue{Int}, spikes::Tuple; scale::Int = 1)
+        c[] += 1
+        if c[] in spikes
+            s[] = scale * sum(collect(1:256))
+        else
+            s[] = scale
+        end
+        return s[]
+    end
+    # Spikes on readings 1, 2, 3 and 5 of 5 (calls 2, 3, 4 and 6); only reading 4 (call 5) is zero.
+    # Distinguishes `min` from taking the first, last, median or maximum reading.
+    @test min_allocated(spiky, calls, sink, (2, 3, 4, 6); scale = 3) == 0
+    @test calls[] == 6
+    @test sink[] == 3 * sum(1:256)
+    # Warmup call (call 1) is excluded from the measured readings.
+    calls[] = 0
+    @test min_allocated(1, spiky, calls, sink, (1,); scale = 4) == 0
+    @test calls[] == 2
+    @test sink[] == 4
+    # Positional `n` controls the number of measured readings (only call 2 spikes).
+    calls[] = 0
+    @test min_allocated(1, spiky, calls, sink, (2,); scale = 5) > 0
+    @test calls[] == 2
+    @test sink[] == 5 * sum(1:256)
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1, got 0$" min_allocated(
+        0, identity, 1)
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1, got -1$" min_allocated(
+        -1, identity, 1)
+    @test min_allocated(collect, [1.0, 2.0, 3.0]) > 0
+
+    # `n_independent` checks symmetric inclusive distance under a finite non-negative tolerance
+    # (default 64 B) without integer overflow or unsigned underflow.
+    @test n_independent(96, 96)
+    @test n_independent(96, 160)
+    @test n_independent(160, 96)
+    @test !n_independent(96, 161)
+    @test !n_independent(161, 96)
+    @test n_independent(96, 96; tolerance = 0)
+    @test !n_independent(96, 97; tolerance = 0)
+    @test n_independent(100, 110; tolerance = 10)
+    @test !n_independent(100, 111; tolerance = 10)
+    @test !n_independent(typemax(Int), -1)
+    @test !n_independent(0, typemin(Int))
+    @test !n_independent(typemin(Int), typemax(Int))
+    @test n_independent(UInt(5), UInt(10))
+    @test n_independent(UInt(10), UInt(5))
+    @test !n_independent(UInt(5), UInt(100))
+    @test !n_independent(NaN, 0.0)
+    @test !n_independent(Inf, Inf)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got -1$" n_independent(
+        96, 96; tolerance = -1)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got missing$" n_independent(
+        96, 96; tolerance = missing)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got nothing$" n_independent(
+        96, 96; tolerance = nothing)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got NaN$" n_independent(
+        96, 96; tolerance = NaN)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got Inf$" n_independent(
+        96, 96; tolerance = Inf)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got true$" n_independent(
+        96, 96; tolerance = true)
 end

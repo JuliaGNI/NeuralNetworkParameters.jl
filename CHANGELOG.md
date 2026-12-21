@@ -28,6 +28,23 @@ Notable changes to `NeuralNetworkParameters` are recorded here, following
 
   With these floors, the full `core` suite passes at the floors on Julia 1.12.7.
 
+### Fixed
+
+- **All allocation assertions in the test suite take the minimum of five warm readings (K6, K8).**
+  The new helper `test/helpers/allocations.jl` defines `min_allocated` (one warm-up call followed by
+  the minimum of five `@allocated` readings by default) and `n_independent(a, b; tolerance = 64)`,
+  converting all 50 existing allocation assertions across `test/derivatives.jl`, `test/flatten.jl`,
+  `test/integration/wide_branches.jl` and `test/walk.jl` and adding positive controls and helper
+  tests. In `test/derivatives.jl`, the structured-leaf pullback check replaces exact
+  `cost_padded == cost_sym` with `n_independent(cost_padded, cost_sym; tolerance = 64)` (K6),
+  covering 16 B Windows allocation quantisation while catching the ~352 B dynamic-dispatch
+  regression, and the flat-rule allocation check measures both sides through `min_allocated` on a
+  256 × 256 weight matrix (263 168 B in `Float32`, 526 336 B in `Float64`, staying below macOS
+  `libmalloc`'s 2 MiB large-block cache threshold that the previous 512 × 512 `Float64` vector
+  crossed at 2 101 248 B) with `n_independent(rule, vector; tolerance = vector ÷ 2)` (K8), keeping
+  at least 128 KiB of headroom above normal jitter while catching any second flat-vector
+  allocation. No package source file changes.
+
 ## [0.5.4] — 2026-10-24
 
 ### Changed
