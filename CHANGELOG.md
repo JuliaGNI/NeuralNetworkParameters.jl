@@ -8,6 +8,11 @@ Notable changes to `NeuralNetworkParameters` are recorded here, following
 
 ### Changed
 
+- **Standardised ExplicitImports quality tests in `test/quality/explicit_imports.jl`.** Adds
+  `ExplicitImports` (`[compat] ExplicitImports = "1.15"`) to `test/Project.toml` and runs
+  `test_explicit_imports` on `NeuralNetworkParameters`, `HDF5Ext`, and `ZygoteRulesExt` in the
+  `core` test group. Removes four unused explicit imports (`ParameterLayout`, `flatlayout`,
+  `flatten`, `parameterlayout`) from `ext/HDF5Ext.jl`.
 - **The `[compat]` floors of the test dependencies are raised, so that the Downgrade job passes.**
   The job resolves `Project.toml` and `test/Project.toml` together at their lower bounds, checks
   that every dependency of both lands on its floor, and runs the tests there on Julia 1.12. No

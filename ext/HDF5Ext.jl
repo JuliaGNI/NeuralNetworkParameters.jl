@@ -3,10 +3,9 @@ module HDF5Ext
 using HDF5
 using NeuralNetworkParameters
 import NeuralNetworkParameters: h5save, h5load, save, load, NetworkParameters, params,
-                                FlatParameters, ParameterLayout, flatlayout,
-                                freeparameters, rebuild, parameter_metadata,
-                                parameter_type_name,
-                                PARAMETER_TYPE_REGISTRY, flatten, unflatten, parameterlayout
+                                FlatParameters, freeparameters, rebuild,
+                                parameter_metadata, parameter_type_name,
+                                PARAMETER_TYPE_REGISTRY, unflatten
 
 # ---------------------------------------------------------------------------------------------------
 # On-disk format
