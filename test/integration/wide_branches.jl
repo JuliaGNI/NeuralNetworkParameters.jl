@@ -41,10 +41,9 @@ function nested_set(k)
         Tuple((W = fill(Float32(i), 2, 2), b = fill(Float32(i), 2)) for i in 1:k))
 end
 
-# Allocations are measured through `min_allocated` (minimum of 5 warm readings). The `Vararg` walks
-# (`foreachparameters`, `mapparameters!`, `mapstorage!`, `foldparameters`, `foldstorage`) are passed
-# as zero-argument closures over locals so no `Function` argument or `Vararg` tuple is splatted
-# through the measurement barrier.
+# Allocations are measured through `min_allocated` (minimum of 5 warm readings). Walks taking a
+# function argument or `DataType` are passed as zero-argument closures over locals so the barrier
+# specialises on the inner call rather than splatting them through `args...`.
 
 # `@noinline` and `::F where {F}`, and both matter: inlining would hide the question, and the
 # annotation is the answer to it. `_folded_through_boxed` is the same function without it, so the pair

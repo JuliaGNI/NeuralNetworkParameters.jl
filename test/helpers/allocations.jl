@@ -17,8 +17,8 @@ min_allocated(f::F, args...; kw...) where {F} = min_allocated(5, f, args...; kw.
 
 # Compare two non-zero allocation readings under an inclusive byte tolerance rather than exact
 # equality, which breaks under platform allocation quantisation (e.g. 16 B on Windows).
-function n_independent(a, b; tolerance = 64)
-    tolerance >= 0 ||
-        throw(ArgumentError("n_independent requires tolerance >= 0, got $tolerance"))
-    return abs(a - b) <= tolerance
+function n_independent(a::Real, b::Real; tolerance = 64)
+    tolerance isa Real && !(tolerance isa Bool) && isfinite(tolerance) && tolerance >= 0 ||
+        throw(ArgumentError("n_independent requires finite tolerance >= 0, got $tolerance"))
+    return abs(big(a) - big(b)) <= tolerance
 end

@@ -39,9 +39,11 @@ Notable changes to `NeuralNetworkParameters` are recorded here, following
   `cost_padded == cost_sym` with `n_independent(cost_padded, cost_sym; tolerance = 64)` (K6),
   covering 16 B Windows allocation quantisation while catching the ~352 B dynamic-dispatch
   regression, and the flat-rule allocation check measures both sides through `min_allocated` on a
-  1024 × 1024 weight matrix (≥ 4 MiB in `Float32`, ≥ 8 MiB in `Float64`) with
-  `n_independent(rule, vector; tolerance = vector ÷ 2)` (K8), keeping at least 2 MiB of headroom
-  above jitter while catching any second flat-vector allocation. No package source file changes.
+  256 × 256 weight matrix (263 168 B in `Float32`, 526 336 B in `Float64`, staying below macOS
+  `libmalloc`'s 2 MiB large-block cache threshold that the previous 512 × 512 `Float64` vector
+  crossed at 2 101 248 B) with `n_independent(rule, vector; tolerance = vector ÷ 2)` (K8), keeping
+  at least 128 KiB of headroom above normal jitter while catching any second flat-vector
+  allocation. No package source file changes.
 
 ## [0.5.4] — 2026-10-24
 

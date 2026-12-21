@@ -120,3 +120,41 @@ fixed; the fix goes in `CHANGELOG.md`.
   time under a lower load is not measured.
 - kind: defect
 - found: 2026-10-23
+
+### K14 · The tree-depth allocation test compares two non-zero readings with `==`
+
+- location: `test/derivatives.jl` `@test _cost(layered) == _cost(flat)`
+- evidence: the testset "the pullback does not pay for the depth of the tree" asserts
+  `_cost(layered) == _cost(flat)`, where both sides measure `128` B through `min_allocated` on
+  Julia 1.13.5. An exact `==` of two non-zero allocation readings breaks under 16 B Windows
+  allocation quantisation; compare with `n_independent(_cost(layered), _cost(flat); tolerance = 64)`.
+- kind: defect
+- found: 2026-12-21
+
+### K15 · The wrapper unflatten allocation test compares two non-zero readings with `==`
+
+- location: `test/flatten.jl` `@test min_allocated(unflatten, lw, w) == min_allocated(unflatten, lb, w)`
+- evidence: the testset "wrapping in a NetworkParameters costs nothing extra" asserts exact `==`
+  between two `min_allocated` readings that measure `144` B each on Julia 1.13.5. An exact `==` of
+  two non-zero allocation readings breaks under 16 B Windows allocation quantisation; compare with
+  `n_independent(...; tolerance = 64)`.
+- kind: defect
+- found: 2026-12-21
+
+### K16 · Comments in `test/quality/jet.jl` cite `@allocated` instead of `min_allocated`
+
+- location: `test/quality/jet.jl` `that a test file asserts with`
+- evidence: the header comment of `test/quality/jet.jl` refers to test files asserting with
+  `@allocated` and direct calls to the `@allocated` method, whereas the allocation tests measure
+  through `min_allocated`.
+- kind: docs
+- found: 2026-12-21
+
+### K17 · Bare-type `@test_throws` assertions across `test/`
+
+- location: `test/`
+- evidence: `ast-grep` rule `test-throws-bare-type` reports 33 hits across `test/derivatives.jl`
+  (15), `test/walk.jl` (9), `test/flat_parameters.jl` (3), `test/flatten.jl` (3),
+  `test/parameters.jl` (2) and `test/leaves.jl` (1).
+- kind: missing test
+- found: 2026-12-21

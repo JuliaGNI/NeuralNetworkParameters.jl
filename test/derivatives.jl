@@ -1110,13 +1110,15 @@ end
 
 @testset "the flat rule allocates one vector ($T)" for T in (Float32, Float64)
     # The flat gradient is the one vector the rule allocates: the gradient set of dense leaves holds
-    # the cotangent's own arrays. With a 1024 × 1024 weight matrix the flat vector is at least 4 MiB
-    # (`Float32`) or 8 MiB (`Float64`), so a tolerance of `vector ÷ 2` sits at least 2 MiB above
-    # normal jitter while catching any second flat-vector allocation (`>= vector`).
+    # the cotangent's own arrays. A 256 × 256 weight matrix yields a flat vector of 263 168 B
+    # (`Float32`) or 526 336 B (`Float64`), staying below macOS `libmalloc`'s 2 MiB large-block
+    # cache threshold (above which freed blocks up to 2× larger are reused and inflate `@allocated`)
+    # while keeping `tolerance = vector ÷ 2` (≥ 128 KiB) orders of magnitude above normal jitter
+    # and below any second flat-vector allocation (`>= vector`).
     ps = NetworkParameters((
-        L1 = (W = T.(reshape(1:(1024 * 1024), 1024, 1024)), b = T.(1:1024)),))
+        L1 = (W = T.(reshape(1:(256 * 256), 256, 256)), b = T.(1:256)),))
     v, l = flatten(ps)
-    @test sizeof(v) ≥ 2^22
+    @test 2^18 ≤ sizeof(v) < 2^21
     _, pb = ChainRulesCore.rrule(unflatten, l, v)
     Δ = (params = params(unflatten(l, v)),)
     @test pb(Δ)[3] == v
@@ -1131,20 +1133,29 @@ end
     # `n < 1`.
     calls = Ref(0)
     sink = Ref(0)
-    function spiky(c::Base.RefValue{Int}, s::Base.RefValue{Int}; scale::Int = 1)
+    function spiky(
+            c::Base.RefValue{Int}, s::Base.RefValue{Int}, spikes::Tuple; scale::Int = 1)
         c[] += 1
-        if c[] == 2
+        if c[] in spikes
             s[] = scale * sum(collect(1:256))
         else
             s[] = scale
         end
         return s[]
     end
-    @test min_allocated(spiky, calls, sink; scale = 3) == 0
+    # Spikes on readings 1, 2, 3 and 5 of 5 (calls 2, 3, 4 and 6); only reading 4 (call 5) is zero.
+    # Distinguishes `min` from taking the first, last, median or maximum reading.
+    @test min_allocated(spiky, calls, sink, (2, 3, 4, 6); scale = 3) == 0
     @test calls[] == 6
-    @test sink[] == 3
+    @test sink[] == 3 * sum(1:256)
+    # Warmup call (call 1) is excluded from the measured readings.
     calls[] = 0
-    @test min_allocated(1, spiky, calls, sink; scale = 5) > 0
+    @test min_allocated(1, spiky, calls, sink, (1,); scale = 4) == 0
+    @test calls[] == 2
+    @test sink[] == 4
+    # Positional `n` controls the number of measured readings (only call 2 spikes).
+    calls[] = 0
+    @test min_allocated(1, spiky, calls, sink, (2,); scale = 5) > 0
     @test calls[] == 2
     @test sink[] == 5 * sum(1:256)
     @test_throws r"^ArgumentError: min_allocated requires n >= 1, got 0$" min_allocated(
@@ -1153,8 +1164,8 @@ end
         -1, identity, 1)
     @test min_allocated(collect, [1.0, 2.0, 3.0]) > 0
 
-    # `n_independent` checks symmetric inclusive distance under a tolerance (default 64 B) and
-    # refuses negative tolerances.
+    # `n_independent` checks symmetric inclusive distance under a finite non-negative tolerance
+    # (default 64 B) without integer overflow or unsigned underflow.
     @test n_independent(96, 96)
     @test n_independent(96, 160)
     @test n_independent(160, 96)
@@ -1164,6 +1175,24 @@ end
     @test !n_independent(96, 97; tolerance = 0)
     @test n_independent(100, 110; tolerance = 10)
     @test !n_independent(100, 111; tolerance = 10)
-    @test_throws r"^ArgumentError: n_independent requires tolerance >= 0, got -1$" n_independent(
+    @test !n_independent(typemax(Int), -1)
+    @test !n_independent(0, typemin(Int))
+    @test !n_independent(typemin(Int), typemax(Int))
+    @test n_independent(UInt(5), UInt(10))
+    @test n_independent(UInt(10), UInt(5))
+    @test !n_independent(UInt(5), UInt(100))
+    @test !n_independent(NaN, 0.0)
+    @test !n_independent(Inf, Inf)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got -1$" n_independent(
         96, 96; tolerance = -1)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got missing$" n_independent(
+        96, 96; tolerance = missing)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got nothing$" n_independent(
+        96, 96; tolerance = nothing)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got NaN$" n_independent(
+        96, 96; tolerance = NaN)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got Inf$" n_independent(
+        96, 96; tolerance = Inf)
+    @test_throws r"^ArgumentError: n_independent requires finite tolerance >= 0, got true$" n_independent(
+        96, 96; tolerance = true)
 end
