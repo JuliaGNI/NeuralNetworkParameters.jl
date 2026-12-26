@@ -109,11 +109,8 @@ end
 end
 
 @testset "a set the reverse pass never touched comes back as `nothing`" begin
-    # The extension rewraps the pullback's `NamedTuple`, and when the reverse pass touched none of the
-    # parameters there is no `NamedTuple` to rewrap: one `nothing` stands for the whole set and cannot
-    # be spread over `keys(ps)`. It used to raise `MethodError: no method matching _values(::Nothing)`
-    # here, where the bare `NamedTuple` the set wraps returns `nothing` quite happily — so a loss that
-    # reads only the layout, or a frozen sub-network, failed on the wrapper and not on its contents.
+    # When the reverse pass touches none of the parameters, there is no `NamedTuple` to rewrap:
+    # one `nothing` stands for the whole set, matching the bare `NamedTuple` it wraps.
     @test Zygote.gradient(p -> 1.0, ps) === (nothing,)
     @test Zygote.gradient(p -> Float64(length(flatten(p)[2])), ps) === (nothing,)
     @test Zygote.gradient(p -> 1.0, params(ps)) === (nothing,)      # what it has to agree with
@@ -143,9 +140,8 @@ end
 end
 
 @testset "`nothing` is a structural zero for the `flatten` rules too" begin
-    # `_normalized` is explicit that `nothing` means "no derivative"; the `flatten` pullback took
-    # `ZeroTangent` and not `nothing`, so the two spellings disagreed on the one path Zygote does not
-    # take — a caller invoking the rule directly got a `MethodError` instead of a zero.
+    # The `flatten` pullbacks treat `nothing` as a structural zero, matching `ZeroTangent` when
+    # invoked directly.
     (_, _), pb1 = ChainRulesCore.rrule(flatten, ps)
     @test pb1(nothing) == (ChainRulesCore.NoTangent(), ChainRulesCore.ZeroTangent())
     (_, _), pb2 = ChainRulesCore.rrule(flatten, Float64, ps)
@@ -164,12 +160,10 @@ end
 # dispatch dynamically once per child: its cost would grow with the number of layers, and none of the
 # value tests above could see it.
 @testset "the pullback does not pay for the depth of the tree" begin
-    # the same four leaves, once flat and once one to a layer. The walks are at keys known at
-    # compile time, so the layering cannot show up in the bill. Before it was written this way the two
-    # cost 1088 and 1664 bytes on Julia 1.13, against a 128-byte answer — the gap is the dynamic
-    # dispatch a runtime-`Symbol` lookup into `l.children` forced at every child. Both now sit at the
-    # answer's own cost, 128 bytes on 1.11, 1.12 and 1.13; they are still compared with each other
-    # rather than with `zero`, because it is the *depth* that must not show up and not the figure.
+    # The same four leaves, once flat and once nested one per layer. Because the branch walks
+    # dispatch on compile-time keys, nesting depth adds no dynamic dispatch or allocation beyond
+    # the flat pullback's own cost. Tolerance 64 B covers 16 B platform allocation quantisation
+    # while staying well below the cost of dynamic dispatch per layer.
     L = [1.0, 2.0]
     function _cost(p)
         w, l = flatten(p)
@@ -180,7 +174,7 @@ end
     flat = NetworkParameters((a = L, b = L, c = L, d = L))
     layered = NetworkParameters((
         L1 = (a = L,), L2 = (b = L,), L3 = (c = L,), L4 = (d = L,)))
-    @test _cost(layered) == _cost(flat)
+    @test n_independent(_cost(layered), _cost(flat); tolerance = 64)
 end
 
 # One structured leaf beside a plain one, its cotangent given over the leaf's own fields: what the
@@ -195,16 +189,10 @@ function _structured_leaf_pullback(leaf, Δleaf)
 end
 
 @testset "the pullback does not pay for the fields a structured leaf carries" begin
-    # `_storage_cotangent` asks which of the prototype's fields `freeparameters` handed back and reads
-    # the cotangent's component for it, in a fold at literal indices. Asked with a `for` over
-    # `fieldnames(typeof(prototype))` instead, `getfield` at a runtime `Symbol` comes back as the union
-    # of the type's field types, so the comparison was dispatched dynamically once per field — and the
-    # reverse pass paid for every field the leaf carried rather than for the one holding its numbers.
-    #
-    # `Sym` keeps its three numbers in the first of two fields and `Padded` the same three in the last
-    # of six. They are compared with each other and not with a figure, for the reason the depth test
-    # above is: it is the *field count* that must not show up, and `@allocated` jitters on Windows. As
-    # a loop these cost 160 and 512 bytes on Julia 1.13; both now sit at 96.
+    # `_storage_cotangent` matches the storage field by folding over literal indices rather than a
+    # runtime loop over `fieldnames`, avoiding dynamic dispatch per field. `Sym` stores its three
+    # numbers in the first of two fields and `Padded` stores the same three in the last of six, so
+    # both pullbacks must have the same allocation cost.
     cost_sym, read_sym = _structured_leaf_pullback(sample_sym(),
         ChainRulesCore.Tangent{Any}(S = ones(3), n = ChainRulesCore.NoTangent()))
     cost_padded, read_padded = _structured_leaf_pullback(sample_padded(),

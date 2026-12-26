@@ -1,0 +1,1 @@
+- **Reject branch/layout kind mismatches in `flatten!` and `unflatten!` with `ArgumentError` instead of falling through to `MethodError` (K9).** Callers get a clear diagnostic when flattening or unflattening a parameter tree against an incompatible layout.

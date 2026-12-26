@@ -11,7 +11,7 @@
 # `nested` prints the allocations of each in-place walk and fold when its function runs a second
 # walk of the same kind on a one-leaf set, the way an optimizer that steps each leaf with its own
 # method does. `wide` does the same with an inner walk of four sets inside an outer walk of two, as
-# `KNOWN_ISSUES.md` K11 cites. `nestedmap` prints whether the result type of `mapparameters` is
+# issue #44 cites. `nestedmap` prints whether the result type of `mapparameters` is
 # inferred concretely when its function runs a second `mapparameters` on a set of one leaf or of two
 # leaves, or of one leaf at arity two, the way an optimizer builds its cache per leaf, and the same
 # for `mapstorage` in `mapstorage`.

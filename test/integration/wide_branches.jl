@@ -1,19 +1,11 @@
-# A branch with many children.
+# Walks and flattening on branches with many children.
 #
-# Every walk across the children of one branch used to be an `@inline`d `Base.tail` chain, which cost
-# one specialisation per child over argument types each as long as the branch — so inference on it grew
-# as the cube of the width. `flatten` on a flat set took 0.17 s at 32 children, 2.2 s at 64, 17.6 s at
-# 128 and was not usable at all at 369.
+# 369 is the parameter count of the MNIST transformer in `scripts/geometric_optimizers/mnist.jl` of
+# GMLDatasets.jl — 3·7·16 attention projections, 2·16 ResNet parameters and one classification weight
+# in one flat `NamedTuple`.
 #
-# 369 is not a synthetic number. It is the parameter set of the MNIST transformer in
-# `scripts/geometric_optimizers/mnist.jl` of GMLDatasets.jl — 3·7·16 attention projections, 2·16 ResNet
-# parameters and one classification weight, in one flat `NamedTuple` — which is written against this
-# package alone. So this file is the width a real consumer has, not a limit chosen to be safe.
-#
-# What it pins is the property, not the timing: that the walks reach a wide branch at all, keep the
-# shape, and stay allocation-free there. A wall-clock assertion would be a flake on a loaded CI
-# machine; the timings live in the CHANGELOG beside the harness that produced them. The `@test` that
-# this file *completes* is the regression test — the version before the fix does not.
+# This file checks that every walk reaches wide branches, preserves their shape, and stays
+# allocation-free there.
 
 using NeuralNetworkParameters
 using NeuralNetworkParameters: isparametertree
@@ -80,7 +72,7 @@ end
     @test doubled.p1 == 2 * ps.p1
     @test doubled[Symbol("p", k)] == 2 * ps[Symbol("p", k)]
 
-    # two sets in lockstep, which is the arity that used to `Base.tail` both tuples at once
+    # two sets in lockstep
     summed = mapparameters(+, ps, ps)
     @test summed.p1 == 2 * ps.p1
 
@@ -108,12 +100,8 @@ end
     @test touched[] == 0
 end
 
-# The in-place walks at every arity, which is the half of D13 that `flatten!` and `unflatten!` do not
-# cover. Zipping two sets used to take `values` of each branch of *each* argument, which is the same
-# temporary per branch the forward walks stopped taking: `mapparameters!` cost 800 bytes a call on a
-# flat 48-child set and 6 144 at 369, and three to four times that on a branch of branches. These are
-# the walks an optimizer runs every iteration, where `flatten!` runs once or twice, so they are the
-# ones the guarantee is worth most on.
+# The in-place walks and folds at every arity must stay allocation-free on wide branches, including
+# when zipping multiple sets.
 @testset "the walks that take two sets do not allocate at $k children" for k in WIDTHS
     ps = wide_set(k)
     dest = mapparameters(zero, ps)
@@ -127,7 +115,7 @@ end
     @test min_allocated(() -> mapparameters!(bump2, dest, ps)) == 0
     @test min_allocated(() -> mapparameters!(bump3, dest, ps, ps)) == 0
     @test min_allocated(() -> mapstorage!(bump2, dest, ps)) == 0
-    # the `nothing` skip too: it used to fill the branch with a fresh tuple of `nothing`s per call
+    # the `nothing` skip must short-circuit without allocating a tuple of `nothing`s
     @test min_allocated(() -> foreachparameters(bump2, dest, nothing)) == 0
 
     # the folds at every arity
@@ -146,11 +134,9 @@ end
     @test min_allocated(() -> _folded_through(fold1, ps)) == 0
     @test min_allocated(() -> _folded_through(fold2, ps, ps)) == 0
 
-    # the other half of that claim, which is the half the docstring asks a consumer to act on: the
-    # identical caller *without* the annotation allocates, 3 088 bytes here and 6 160 at arity two on
-    # Julia 1.11, 1.12 and 1.13 alike. Asserted because a comment saying so goes stale behind a green
-    # suite — a failure here means Julia's specialisation heuristic has moved and the docstring's
-    # instruction can be relaxed, not that the walk has broken
+    # positive control: the identical caller without `::F where {F}` boxes `op` and allocates; a
+    # failure here means Julia's specialisation heuristic has changed and the docstring note can be
+    # relaxed
     @test min_allocated(() -> _folded_through_boxed(fold1, ps)) > 0
     @test min_allocated(() -> _folded_through_boxed(fold2, ps, ps)) > 0
 
@@ -189,16 +175,10 @@ end
     @test counted[] > 0
 end
 
-# The same width in the shape a consumer holds it. Every other set in this file is a bare `NamedTuple`,
-# and the two are not the same measurement: a bare branch reaches `parameterlayout` through one
-# `@generated` body, a wrapped one goes through `_layout(::NetworkParameters, ::Int)` first. On Julia
-# 1.11 those cost 1.37 s and 13.44 s on the same 369 leaves. The *properties* below hold on both and are
-# what this file pins; the cost is `scripts/wide_branch_cost.jl`'s business, and it sweeps both shapes at
-# every width for exactly this reason.
-#
-# 48 and not 369, for the reason the nesting testset gives: nothing here depends on the width once the
-# width is past the unrolling boundary, and a wrapped 369 would add its compilation to the suite to say
-# what the 48 already says.
+# Wide `NetworkParameters` wrapper: unlike a bare `NamedTuple`, this goes through the
+# `NetworkParameters` layout and walk methods. 48 children is already past the 32-field unrolling
+# boundary without paying the compilation cost of 369 wrapped children; `scripts/wide_branch_cost.jl`
+# sweeps both shapes at every width.
 wrapped_set(k) = NetworkParameters(wide_set(k))
 
 @testset "a wide NetworkParameters round-trips and does not allocate at $k children" for k in (48,)
@@ -297,11 +277,9 @@ end
     @test parameter_eltype(ps) == Float32
 end
 
-# Two checks, and a pair of wide `NamedTuple`s only ever reaches the first of them: branches of
-# different widths are keyed differently, and `mapparameters` checks the keys first. The
-# arity check the `Base.tail` chains used to get by running out of `Tuple{}` methods, and which the
-# written-out bodies raise for themselves, is reachable only through a *positional* branch — a
-# multi-block leaf whose blocks do not line up.
+# Two mismatch checks: branches of different widths have different keys, so `mapparameters` catches
+# `NamedTuple` mismatches on keys first; the positional arity check is reached through `Tuple`
+# branches of different lengths.
 @testset "walking mismatched branches is an error" begin
     @test_throws "different keys" mapparameters(+, wide_set(48), wide_set(47))
     @test_throws "same number of children" mapparameters(+, ([1.0], [2.0]), ([1.0],))
