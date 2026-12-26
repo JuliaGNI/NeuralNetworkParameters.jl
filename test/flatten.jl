@@ -175,6 +175,24 @@ end
         @test_throws r"^ArgumentError: a branch of the set has kind Tuple where the layout has kind NestedLayout" unflatten!(
             tup_bad, nl, T[1, 2, 3])
         @test tup_bad == NetworkParameters((a = (T[9, 9], T[9]),))
+
+        # a branch against a `LeafLayout` raises `ArgumentError` before any earlier leaf is written
+        ll = parameterlayout(NetworkParameters((a = T[1], b = T[2, 3])))
+        nt_leaf_bad = NetworkParameters((a = T[9], b = (x = T[8], y = T[7])))
+        @test_throws r"^ArgumentError: a branch of the set has kind NamedTuple where the layout has kind LeafLayout" flatten!(
+            v, nt_leaf_bad, ll)
+        @test v == zeros(T, 3)
+        @test_throws r"^ArgumentError: a branch of the set has kind NamedTuple where the layout has kind LeafLayout" unflatten!(
+            nt_leaf_bad, ll, T[1, 2, 3])
+        @test nt_leaf_bad == NetworkParameters((a = T[9], b = (x = T[8], y = T[7])))
+
+        tup_leaf_bad = NetworkParameters((a = T[9], b = (T[8], T[7])))
+        @test_throws r"^ArgumentError: a branch of the set has kind Tuple where the layout has kind LeafLayout" flatten!(
+            v, tup_leaf_bad, ll)
+        @test v == zeros(T, 3)
+        @test_throws r"^ArgumentError: a branch of the set has kind Tuple where the layout has kind LeafLayout" unflatten!(
+            tup_leaf_bad, ll, T[1, 2, 3])
+        @test tup_leaf_bad == NetworkParameters((a = T[9], b = (T[8], T[7])))
     end
 end
 

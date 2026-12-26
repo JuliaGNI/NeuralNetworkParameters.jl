@@ -99,7 +99,7 @@ function flatten!(v::AbstractVector, ps, layout::ParameterLayout)
     v
 end
 
-# The keys of `ps` against those of the layout at every branch, and the widths of a `Tuple` branch,
+# The branch kinds, keys, and `Tuple` widths of `ps` against those of the layout at every branch,
 # before the first write, so that a mismatch writes nothing. Dispatch compares them, so at run time
 # this walk only reads the storage of each wrapped leaf. A mismatch names the set and the layout,
 # which are arguments 2 and 3 of `flatten!` and arguments 1 and 2 of `unflatten!`.
@@ -113,7 +113,7 @@ end
     _unrolled_foreach(_check_layout_keys, ps, l.children)
 end
 @inline _check_layout_keys(x, l::WrappedLayout) = _check_layout_keys(freeparameters(x), l.inner)
-@inline _check_layout_keys(_, ::LeafLayout) = nothing
+@inline _check_layout_keys(::Union{AbstractArray, Number}, ::LeafLayout) = nothing
 
 @noinline _check_layout_keys(ps::NamedTuple, l::NestedLayout) = throw(ArgumentError(string(
     "the keys of the set, ", keys(ps), ", differ from the keys of the layout, ", keys(l.children))))
