@@ -1,13 +1,13 @@
 # JET.jl optimisation analysis of the hot paths. See https://github.com/aviatesk/JET.jl.
 #
-# The entry points are the functions of `src/` that a test file asserts with `@allocated`:
+# The entry points are the functions of `src/` that a test file asserts with `min_allocated`:
 # `flatten!` and `unflatten!` (`flatten.jl`, `integration/wide_branches.jl`), `unflatten` (`flatten.jl`), the
 # walks `foreachparameters`, `mapparameters!`, `mapstorage!`, `foldparameters` and `foldstorage`,
 # `parameter_eltype`, the `NetworkParameters` constructor, `flatten(ps)`, `flatten(T, ps)` and the
 # `rrule` of each (`integration/wide_branches.jl`), and the pullback of the `unflatten` rule (`derivatives.jl`).
 #
 # Each entry point has one line per element type that a test outside `test/quality/` passes in a
-# direct call to the method the `@allocated` call reaches, at the argument types of one such call,
+# direct call to the method the `min_allocated` call reaches, at the argument types of one such call,
 # named on the line above it. Another container at the same element type gets no line, and neither
 # does an element type that reaches the entry point only through another function. A set with no
 # numeric leaf has the element type `Union{}`, and gets a line where a test passes one directly.

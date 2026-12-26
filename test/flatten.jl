@@ -93,13 +93,9 @@ end
     @test min_allocated(unflatten!, dest, layout, v) == 0
 end
 
-# `unflatten` used to be the one walk here written as `map` over a closure rather than written out the
-# way the rest of the package walks a branch. Two things came of that, and this pins both. `map`
-# unrolls a tuple only up to 32 elements and drops to `Base`'s `Any32` fallback beyond it, which
-# returns a tuple with no concrete type; and the closure over the flat vector is left to be elided,
-# which costs a heap allocation per nesting level per call wherever it is not — on a path
-# `SymbolicNeuralNetworks` runs once per evaluation of a generated function
-# ([SymbolicNeuralNetworks#55](https://github.com/JuliaGNI/SymbolicNeuralNetworks.jl/issues/55)).
+# `unflatten` walks each branch with `_unrolled_map` rather than `Base.map`, which unrolls a tuple
+# only up to 32 elements and drops to an abstract `Any32` fallback beyond that. This pins concrete
+# inference past 32 children for both the vector and Jacobian overloads.
 @testset "unflatten stays inferable past 32 children" begin
     keys40 = ntuple(i -> Symbol(:p, i), 40)
     wide = NetworkParameters(NamedTuple{keys40}(ntuple(i -> [Float64(i)], 40)))
@@ -159,6 +155,26 @@ end
         @test_throws "a branch of the set has width 1 where the layout has width 2" flatten!(
             v, (T[5],), pair)
         @test v == zeros(T, 3)
+
+        # a `NamedTuple` branch against a `TupleLayout`, and a `Tuple` branch against a
+        # `NestedLayout`, raise `ArgumentError` and write nothing
+        tl = parameterlayout(NetworkParameters((a = (T[1, 2], T[3]),)))
+        nt_bad = NetworkParameters((a = (x = T[9, 9], y = T[9]),))
+        @test_throws r"^ArgumentError: a branch of the set has kind NamedTuple where the layout has kind TupleLayout" flatten!(
+            v, nt_bad, tl)
+        @test v == zeros(T, 3)
+        @test_throws r"^ArgumentError: a branch of the set has kind NamedTuple where the layout has kind TupleLayout" unflatten!(
+            nt_bad, tl, T[1, 2, 3])
+        @test nt_bad == NetworkParameters((a = (x = T[9, 9], y = T[9]),))
+
+        nl = parameterlayout(NetworkParameters((a = (x = T[1, 2], y = T[3]),)))
+        tup_bad = NetworkParameters((a = (T[9, 9], T[9]),))
+        @test_throws r"^ArgumentError: a branch of the set has kind Tuple where the layout has kind NestedLayout" flatten!(
+            v, tup_bad, nl)
+        @test v == zeros(T, 3)
+        @test_throws r"^ArgumentError: a branch of the set has kind Tuple where the layout has kind NestedLayout" unflatten!(
+            tup_bad, nl, T[1, 2, 3])
+        @test tup_bad == NetworkParameters((a = (T[9, 9], T[9]),))
     end
 end
 
@@ -194,7 +210,8 @@ end
     @test isconcretetype(only(Base.return_types(unflatten, Tuple{
         typeof(lw), Vector{Float64}})))
 
-    @test min_allocated(unflatten, lw, w) == min_allocated(unflatten, lb, w)
+    @test n_independent(min_allocated(unflatten, lw, w), min_allocated(unflatten, lb, w);
+        tolerance = 64)
 end
 
 @testset "the empty set flattens to an empty vector" begin

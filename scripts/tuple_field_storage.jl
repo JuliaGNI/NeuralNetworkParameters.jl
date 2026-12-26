@@ -1,7 +1,7 @@
 # Two leaves that keep their blocks in one `Tuple` field, and the gradient of a loss that reads that
 # field. `TupBox` returns the `Tuple` as its storage and raises an `ArgumentError`, as
 # `test/derivatives.jl` pins. `NTBox` returns the blocks as a `NamedTuple` and gets an all-zero
-# gradient with no error: `KNOWN_ISSUES.md`, K3.
+# gradient with no error: issue #55.
 #
 #     julia --project=. -e 'using TestEnv; TestEnv.activate(); include("scripts/tuple_field_storage.jl")'
 using NeuralNetworkParameters, Zygote, Test

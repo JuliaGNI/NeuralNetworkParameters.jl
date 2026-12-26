@@ -90,7 +90,7 @@ GeometricOptimizers walks six sets inside a walk of five, and then boxes its fun
 leaf method, which decides at run time with `freeparameters` whether a leaf is its own storage, so
 `mapstorage!` and `foldstorage` of four or more sets inside a walk of fewer sets still allocate at
 every leaf: on the 3 leaves of `scripts/nested_walk_cost.jl wide`, 192 B and 48 B per step
-(`KNOWN_ISSUES.md` K11).
+(issue #44).
 
 **What it costs.** The table compares NNP 0.5.1 with the generated walks: the first call in a cold
 process, on a set of 3 leaves of depth 2, 64 leaves of depth 4, and 369 leaves of depth 1, at arity

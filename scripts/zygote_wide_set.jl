@@ -1,7 +1,7 @@
 # `Zygote.gradient` of a loss over a flat set of `n` leaves of 8 × 8, on one path per process: `nnp`
 # (a `NetworkParameters`), `nt` (its bare `NamedTuple`) or `flat` (the flat vector through
 # `unflatten`). It prints whether the gradient was taken, or the start of the error, and the time of
-# the first call. `KNOWN_ISSUES.md`, K2.
+# the first call. issue #54.
 #
 #     julia --project=. -e 'using TestEnv; TestEnv.activate(); include("scripts/zygote_wide_set.jl")' nnp 369
 using NeuralNetworkParameters, Zygote
